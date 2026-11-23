@@ -62,7 +62,7 @@ export default function AboutPage() {
       <section>
         <h2 className="text-xl font-black uppercase text-(--neo-green) mb-3">开源与技术栈</h2>
         <p className="text-base font-bold text-(--neo-muted) leading-relaxed mb-4">
-          {SITE_BRAND} 基于 Next.js、React、Tailwind CSS 与 Vercel AI SDK 构建，
+          {SITE_BRAND} 基于 Next.js、React 与 Tailwind CSS 构建，
           追求极致的加载速度与现代化开发体验。项目代码已在 GitHub 开源，欢迎 Star、提 Issue
           或贡献代码。
         </p>

@@ -1,10 +1,23 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { isSameOriginRequest } from "../../../_lib/server-security";
 import type { WeChatIpDiagnosticRequest, WeChatIpDiagnosticResponse } from "../../../_types/wechat";
-import { WeChatApiError, getWeChatAccessToken } from "../utils";
+import { WeChatApiError, getWeChatAccessToken } from "../auth";
 
 export const runtime = "nodejs";
+export const maxDuration = 15;
 
 export async function POST(req: NextRequest) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json(
+      {
+        success: false,
+        status: "error",
+        message: "拒绝跨站请求",
+      } satisfies WeChatIpDiagnosticResponse,
+      { status: 403 },
+    );
+  }
+
   let body: WeChatIpDiagnosticRequest;
   try {
     body = await req.json();

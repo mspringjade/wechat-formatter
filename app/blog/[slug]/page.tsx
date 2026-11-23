@@ -31,6 +31,9 @@ function getRelatedPosts(current: BlogPost, count: number): BlogPost[] {
   return [...sameCategory, ...fill].filter(Boolean).slice(0, count);
 }
 
+// 仅允许预渲染的已知博客 slug，未知路径直接在边缘返回 404，避免回源触发 Fluid Function
+export const dynamicParams = false;
+
 // 预渲染静态参数
 export async function generateStaticParams() {
   return blogPosts.map((post) => ({

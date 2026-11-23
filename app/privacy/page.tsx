@@ -47,12 +47,11 @@ export default function PrivacyPage() {
           <li className="flex items-start gap-2">
             <span className="text-(--neo-yellow)">3.</span>
             <span>
-              <strong className="text-(--neo-ink)">AI 排版临时数据：</strong>
-              当你使用“AI 一键排版”功能时，你输入的内容会临时经过我们的无服务器函数（Serverless
-              Function）转发至你配置的第三方 AI 服务提供商（OpenRouter / OpenAI /
-              Anthropic）进行处理。
-              该过程仅用于完成单次排版请求，我们不会在服务端持久化保存你的文章内容、API Key
-              或任何请求记录。
+              <strong className="text-(--neo-ink)">AI 排版请求数据：</strong>
+              当你使用“AI 一键排版”功能时，浏览器会优先直接请求你配置的第三方 AI
+              服务提供商（OpenRouter / OpenAI /
+              Anthropic），你的文章内容与 API Key 默认不经过本站服务器；仅当目标接口不支持浏览器跨域（CORS）或浏览器网络无法直连时，请求才会临时经过我们的无服务器函数（Serverless
+              Function）转发。我们不会在服务端持久化保存你的文章内容、API Key 或任何请求记录。
             </span>
           </li>
           <li className="flex items-start gap-2">
@@ -121,8 +120,8 @@ export default function PrivacyPage() {
           </li>
         </ul>
         <p className="text-base font-bold text-(--neo-muted) leading-relaxed mt-4">
-          你自行提供并保存的 API Key 仅存储在你的浏览器 localStorage 中； 在发起 AI 排版请求时，API
-          Key 会临时经过我们的无服务器函数用于调用对应服务商的接口，
+          你自行提供并保存的 API Key 仅存储在你的浏览器 localStorage 中；发起 AI 排版请求时，
+          浏览器会优先直接发送至你选择的服务商（不经过本站服务器）；仅在目标接口不支持跨域或浏览器无法直连时才会临时经由本站无服务器函数转发，
           请求结束后不会保留在我们的服务或日志中。
         </p>
       </section>

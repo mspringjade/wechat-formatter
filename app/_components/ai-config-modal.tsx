@@ -3,27 +3,63 @@ import { Check, ExternalLink, Loader2, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type React from "react";
 import { openRouterConfig } from "../_lib/formatter-constants";
+import { normalizeOpenRouterModels } from "../_lib/openrouter-models";
 import type { AiProviderType, OpenRouterModel } from "../_types/formatter";
 
 let cachedModels: OpenRouterModel[] | null = null;
 let pendingModelsRequest: Promise<OpenRouterModel[]> | null = null;
 
-const loadOpenRouterModels = async () => {
-  if (cachedModels) return cachedModels;
+const DIRECT_MODELS_TIMEOUT_MS = 4000;
 
-  pendingModelsRequest ??= fetch("/api/openrouter-models").then(async (res) => {
-    const data = (await res.json().catch(() => null)) as {
-      models?: OpenRouterModel[];
-      error?: string;
-    } | null;
+const fetchModelsDirect = async (): Promise<OpenRouterModel[]> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DIRECT_MODELS_TIMEOUT_MS);
 
+  try {
+    const res = await fetch(openRouterConfig.modelsApiUrl, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
     if (!res.ok) {
-      throw new Error(data?.error || "模型列表加载失败");
+      throw new Error("OpenRouter 模型列表暂时不可用，请稍后重试");
     }
 
-    cachedModels = data?.models || [];
-    return cachedModels;
-  });
+    const payload = await res.json();
+    const models = normalizeOpenRouterModels(payload);
+    if (models.length === 0) {
+      throw new Error("OpenRouter 返回模型列表为空");
+    }
+    return models;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const fetchModelsViaProxy = async (): Promise<OpenRouterModel[]> => {
+  const res = await fetch("/api/openrouter-models");
+  const data = (await res.json().catch(() => null)) as {
+    models?: OpenRouterModel[];
+    error?: string;
+  } | null;
+
+  if (!res.ok) {
+    throw new Error(data?.error || "模型列表加载失败");
+  }
+
+  return data?.models || [];
+};
+
+const loadOpenRouterModels = async () => {
+  if (cachedModels && cachedModels.length > 0) return cachedModels;
+
+  pendingModelsRequest ??= fetchModelsDirect()
+    .catch(() => fetchModelsViaProxy())
+    .then((models) => {
+      if (models.length > 0) {
+        cachedModels = models;
+      }
+      return models;
+    });
 
   try {
     return await pendingModelsRequest;
@@ -136,7 +172,13 @@ export function AiConfigModal({
   }, [open, aiProviderType, aiBaseUrl, aiApiKey, aiModel]);
 
   useEffect(() => {
-    if (!open || !isOpenRouter || cachedModels) return;
+    if (!open || !isOpenRouter) return;
+    if (cachedModels && cachedModels.length > 0) {
+      setModels(cachedModels);
+      setIsLoadingModels(false);
+      setModelsError("");
+      return;
+    }
 
     let cancelled = false;
     setIsLoadingModels(true);
@@ -448,8 +490,9 @@ export function AiConfigModal({
           )}
 
           <p className="text-xs leading-relaxed neo-text-muted font-bold">
-            配置只保存在当前浏览器本地，排版时会临时发送到服务端调用你选择的模型服务。
-            {isOpenRouter && " 模型列表来自 OpenRouter，免费模型会优先展示。"}
+            配置仅保存在当前浏览器本地，排版时优先由浏览器直连你选择的模型服务；仅在目标接口不支持跨域（CORS）或浏览器网络无法直连时才临时经本站服务端转发（自定义地址需使用
+            HTTPS），服务端不保存你的 API Key 与内容。
+            {isOpenRouter && " 模型列表优先直连 OpenRouter 拉取，免费模型会优先展示。"}
           </p>
         </div>
 

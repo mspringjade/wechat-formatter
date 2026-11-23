@@ -7,7 +7,7 @@ const faqs = [
   },
   {
     q: "AI 排版功能是如何运作的？",
-    a: "TypeZen 支持通过填入您自己的 OpenAI、Anthropic 或 OpenRouter API Key 来启用 AI 智能排版。AI 排版请求会临时经过 TypeZen 服务端转发到您选择的模型服务，我们不会持久化保存您的文章内容和 API Key。",
+    a: "TypeZen 支持填入您自己的 OpenAI、Anthropic 或 OpenRouter API Key 来启用 AI 智能排版。配置仅保存在浏览器本地，排版请求优先由浏览器直连您选择的模型服务；仅在目标接口不支持跨域或浏览器无法直连时才临时经过 TypeZen 服务端转发，我们绝不持久化保存您的文章内容与 API Key。",
   },
   {
     q: "模版库会更新吗？",

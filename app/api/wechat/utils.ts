@@ -1,46 +1,34 @@
 import axios from "axios";
-import sharp from "sharp";
+import { decodeSafeBase64Image, fetchSafeRemoteBuffer } from "../../_lib/server-security";
+import { getWeChatAccessToken, WECHAT_API_BASE, WeChatApiError } from "./auth";
 
-const WECHAT_API_BASE = "https://api.weixin.qq.com/cgi-bin";
+export { getWeChatAccessToken, WeChatApiError };
 
-export class WeChatApiError extends Error {
-  readonly errcode: number;
-  readonly detectedIp: string;
-  readonly rawMessage: string;
+const MAX_SYNC_IMAGES = 20;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-  constructor(message: string, errcode: number, detectedIp = "", rawMessage = "") {
-    super(message);
-    this.name = "WeChatApiError";
-    this.errcode = errcode;
-    this.detectedIp = detectedIp;
-    this.rawMessage = rawMessage || message;
-  }
-}
+type SharpFn = typeof import("sharp");
+
+let sharpLoader: Promise<SharpFn> | null = null;
 
 /**
- * 获取微信 Access Token
+ * 按需加载 sharp 并限制为单线程并发，防止多线程编码放大 Fluid Active CPU 的多核累计时长
  */
-export async function getWeChatAccessToken(appId: string, appSecret: string): Promise<string> {
-  const url = `${WECHAT_API_BASE}/token?grant_type=client_credential&appid=${appId}&secret=${appSecret}`;
-  const res = await axios.get(url, { timeout: 10000 });
-
-  if (res.data.errcode) {
-    const errMsg: string = res.data.errmsg || "";
-    const errcode: number = res.data.errcode;
-    if (errcode === 40164) {
-      const ipMatch = errMsg.match(/invalid ip ([0-9.]+)/);
-      const detectedIp = ipMatch ? ipMatch[1] : "";
-      throw new WeChatApiError(
-        detectedIp ? `IP白名单错误：请将 IP [${detectedIp}] 加入微信后台白名单` : errMsg,
-        40164,
-        detectedIp,
-        errMsg,
-      );
-    }
-    throw new WeChatApiError(`获取授权失败: ${errMsg} (${errcode})`, errcode, "", errMsg);
+async function getSharp(): Promise<SharpFn> {
+  if (!sharpLoader) {
+    sharpLoader = import("sharp")
+      .then((mod) => {
+        const sharpFn = ("default" in mod ? mod.default : mod) as SharpFn;
+        sharpFn.concurrency(1);
+        return sharpFn;
+      })
+      .catch((err) => {
+        // 加载失败时清空缓存，避免单个容器生命周期内永久锁死在 rejected Promise
+        sharpLoader = null;
+        throw err;
+      });
   }
-
-  return res.data.access_token;
+  return sharpLoader;
 }
 
 /**
@@ -55,8 +43,9 @@ export async function uploadImageToWeChat(
   let processedBuffer = imageBuffer;
 
   try {
-    // 仅当图片 > 1MB 时才尝试使用 sharp 压缩，减少 native 模块调用压力
+    // 仅当图片 > 1MB 时才按需加载 sharp 压缩，减少 native 模块调用压力
     if (imageBuffer.length > 1024 * 1024) {
+      const sharp = await getSharp();
       processedBuffer = await sharp(imageBuffer)
         .resize(1080, undefined, { withoutEnlargement: true })
         .toFormat("jpeg", { quality: 80 })
@@ -105,6 +94,7 @@ export async function uploadCoverToWeChat(
 
   try {
     // 封面图强制进行比例裁剪和压缩以符合微信推荐规格 (900x383)
+    const sharp = await getSharp();
     processedBuffer = await sharp(imageBuffer)
       .resize(900, 383, { fit: "cover" })
       .toFormat("jpeg", { quality: 85 })
@@ -143,43 +133,67 @@ export async function processHtmlImages(accessToken: string, html: string): Prom
    */
   const imgRegex = /<img[^>]+src="([^">]+)"/gi;
   let finalHtml = html;
-  const matches = Array.from(html.matchAll(imgRegex));
+  const allMatches = Array.from(html.matchAll(imgRegex));
 
-  for (const match of matches) {
-    const fullTag = match[0];
+  // 先过滤可转存图片并按 src 去重（跳过已是微信官方图床的图片）
+  const uniqueSources: string[] = [];
+  const seenSources = new Set<string>();
+  for (const match of allMatches) {
     const src = match[1];
     if (!src) continue;
+    if (!src.startsWith("data:image") && !src.startsWith("http")) continue;
+    if (/^https?:\/\/mmbiz\.qpic\.cn\//i.test(src)) continue;
+    if (!seenSources.has(src)) {
+      seenSources.add(src);
+      uniqueSources.push(src);
+    }
+  }
 
+  if (uniqueSources.length > MAX_SYNC_IMAGES) {
+    throw new Error(
+      `正文包含 ${uniqueSources.length} 张待转存图片，超过单次同步上限（${MAX_SYNC_IMAGES} 张），请精简图片或分篇同步`,
+    );
+  }
+
+  const uploadedUrlMap = new Map<string, string>();
+  for (const src of uniqueSources) {
     try {
       let imageBuffer: Buffer;
       let filename = "image.jpg";
 
       if (src.startsWith("data:image")) {
-        imageBuffer = Buffer.from(src.split(",")[1], "base64");
+        imageBuffer = decodeSafeBase64Image(src, MAX_IMAGE_BYTES);
         const mime = src.match(/data:image\/([^;]+);/)?.[1] || "jpeg";
         filename = `image.${mime}`;
-      } else if (src.startsWith("http")) {
-        const res = await axios.get(src, {
-          responseType: "arraybuffer",
-          timeout: 8000,
-        });
-        imageBuffer = Buffer.from(res.data);
-        filename = src.split("/").pop() || "image.jpg";
       } else {
-        continue;
+        imageBuffer = await fetchSafeRemoteBuffer(src, {
+          timeoutMs: 8000,
+          maxBytes: MAX_IMAGE_BYTES,
+          maxRedirects: 3,
+          allowHttp: true,
+        });
+        filename = src.split("/").pop()?.split("?")[0] || "image.jpg";
       }
 
       const wechatUrl = await uploadImageToWeChat(accessToken, imageBuffer, filename);
-
-      // 生成新的标签，保留原有的 class/style 等属性，仅替换 src 和增加 data-src
-      const newTag = fullTag
-        .replace(/src="[^">]+"/i, `src="${wechatUrl}"`)
-        .replace(/>$/, ` data-src="${wechatUrl}">`);
-
-      finalHtml = finalHtml.replace(fullTag, newTag);
+      uploadedUrlMap.set(src, wechatUrl);
     } catch (err) {
-      console.error(`Skipping image [${src}] due to error:`, err);
+      console.error(`Skipping image [${src.slice(0, 120)}] due to error:`, err);
     }
+  }
+
+  for (const match of allMatches) {
+    const fullTag = match[0];
+    const src = match[1];
+    const wechatUrl = src ? uploadedUrlMap.get(src) : undefined;
+    if (!wechatUrl) continue;
+
+    // 生成新的标签，保留原有的 class/style 等属性，仅替换 src 和增加 data-src
+    const newTag = fullTag
+      .replace(/src="[^">]+"/i, `src="${wechatUrl}"`)
+      .replace(/>$/, ` data-src="${wechatUrl}">`);
+
+    finalHtml = finalHtml.replace(fullTag, newTag);
   }
 
   return finalHtml;

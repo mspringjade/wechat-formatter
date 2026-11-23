@@ -51,8 +51,8 @@ export default function TermsPage() {
         <h2 className="text-xl font-black uppercase text-(--neo-green) mb-3">账户与 API Key</h2>
         <p className="text-base font-bold text-(--neo-muted) leading-relaxed">
           {SITE_BRAND} 不注册账号、不收集身份信息。AI 排版功能需要你自己提供第三方 AI
-          服务（OpenRouter / OpenAI / Anthropic）的 API Key。 该 API Key 仅存储在你的浏览器
-          localStorage 中；请求时仅临时经过我们的无服务器函数转发至对应服务商，
+          服务（OpenRouter / OpenAI / Anthropic）的 API Key。该 API Key 仅存储在你的浏览器
+          localStorage 中；请求时优先由浏览器直接发送至对应服务商，仅当目标接口不支持跨域（CORS）或浏览器无法直连时才临时经过本站无服务器函数转发，
           我们不会在服务端保存你的 API Key、文章内容或任何请求记录。
           我们不对第三方服务的可用性、准确性、计费或隐私政策负责；
           因你泄露、误用或第三方服务调整导致的损失，由你自行承担。

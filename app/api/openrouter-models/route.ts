@@ -1,74 +1,18 @@
 import { openRouterConfig } from "../../_lib/formatter-constants";
-import type { OpenRouterModel } from "../../_types/formatter";
+import { normalizeOpenRouterModels } from "../../_lib/openrouter-models";
 
-type OpenRouterApiModel = {
-  id?: unknown;
-  name?: unknown;
-  description?: unknown;
-  context_length?: unknown;
-  pricing?: {
-    prompt?: unknown;
-    completion?: unknown;
-    request?: unknown;
-  };
-};
+export const maxDuration = 15;
 
-type OpenRouterModelsResponse = {
-  data?: unknown;
-};
-
-const parsePrice = (price: unknown) => {
-  if (typeof price !== "string" && typeof price !== "number") return 0;
-
-  const parsed = Number(price);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
-
-const formatPrice = (price: unknown) => {
-  const parsed = parsePrice(price);
-  if (parsed === 0) return "0";
-
-  return parsed.toString();
-};
-
-const isFreeModel = (model: OpenRouterApiModel) => {
-  const id = typeof model.id === "string" ? model.id : "";
-  if (id === "openrouter/free" || id.endsWith(":free")) return true;
-
-  return (
-    parsePrice(model.pricing?.prompt) === 0 &&
-    parsePrice(model.pricing?.completion) === 0 &&
-    parsePrice(model.pricing?.request) === 0
-  );
-};
-
-const normalizeModel = (model: OpenRouterApiModel): OpenRouterModel | null => {
-  if (typeof model.id !== "string" || typeof model.name !== "string") {
-    return null;
-  }
-
-  return {
-    id: model.id,
-    name: model.name,
-    description: typeof model.description === "string" ? model.description : "",
-    contextLength: typeof model.context_length === "number" ? model.context_length : 0,
-    promptPrice: formatPrice(model.pricing?.prompt),
-    completionPrice: formatPrice(model.pricing?.completion),
-    isFree: isFreeModel(model),
-  };
-};
-
-const sortModels = (a: OpenRouterModel, b: OpenRouterModel) => {
-  if (a.isFree !== b.isFree) return a.isFree ? -1 : 1;
-
-  return a.name.localeCompare(b.name, "zh-Hans-CN");
+const CDN_CACHE_HEADERS = {
+  "Cache-Control": "public, max-age=300",
+  "Vercel-CDN-Cache-Control": "public, max-age=1800, stale-while-revalidate=86400, stale-if-error=86400",
 };
 
 export async function GET() {
   try {
     const response = await fetch(openRouterConfig.modelsApiUrl, {
       headers: { Accept: "application/json" },
-      next: { revalidate: 60 * 30 },
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) {
@@ -78,14 +22,17 @@ export async function GET() {
       );
     }
 
-    const payload = (await response.json()) as OpenRouterModelsResponse;
-    const rawModels = Array.isArray(payload.data) ? payload.data : [];
-    const models = rawModels
-      .map((model) => normalizeModel(model as OpenRouterApiModel))
-      .filter((model): model is OpenRouterModel => Boolean(model))
-      .sort(sortModels);
+    const payload = await response.json();
+    const models = normalizeOpenRouterModels(payload);
 
-    return Response.json({ models });
+    if (models.length === 0) {
+      return Response.json(
+        { error: "OpenRouter 返回的模型列表为空，请稍后重试" },
+        { status: 502 },
+      );
+    }
+
+    return Response.json({ models }, { headers: CDN_CACHE_HEADERS });
   } catch {
     return Response.json(
       { error: "OpenRouter 模型列表加载失败，请检查网络后重试" },

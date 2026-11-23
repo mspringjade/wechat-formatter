@@ -10,7 +10,7 @@ TypeZen 是一款专为微信公众号设计的「Markdown 转微信排版」辅
 - **UI 库**: React 19.2.4
 - **样式**: Tailwind CSS 4
 - **Markdown 解析**: marked 17.0.4
-- **AI SDK**: Vercel AI SDK 6，`@ai-sdk/openai`，`@ai-sdk/anthropic`
+- **AI 能力**: 原生 `fetch` + Web `ReadableStream` SSE 解析（`app/_lib/ai-format-client.ts`，兼容 OpenRouter / OpenAI / Anthropic，无需服务端重型 SDK）
 - **图标**: lucide-react，@lobehub/icons（OpenRouter / OpenAI / Anthropic 品牌图标）
 - **语言**: TypeScript 5
 - **代码检查**: Biome
@@ -97,21 +97,21 @@ wechat-formatter/
 
 ### 4. AI 一键排版
 
-- **前端 hooks**：
+- **前端 hooks 与客户端模块**：
   - `use-ai-settings.ts`：管理 AI 配置弹窗状态、provider、baseUrl、apiKey、model，并使用 `localStorage` 本地保存
-  - `use-ai-format.ts`：校验配置并请求 `/api/ai-format`，读取流式响应后实时写回编辑区
+  - `use-ai-format.ts`：校验配置后优先通过 `app/_lib/ai-format-client.ts` 由浏览器直连模型服务流式排版；仅在浏览器直连遇到 CORS/网络错误时自动回退到 `/api/ai-format`
 - **配置弹窗**：`ai-config-modal.tsx`
   - 支持 `openrouter`、`openai`、`anthropic`
   - OpenRouter 使用固定默认地址 `https://openrouter.ai/api/v1`
   - OpenAI / Anthropic 支持用户自定义兼容 API 地址
-  - OpenRouter 模型列表来自 `/api/openrouter-models`，免费模型优先展示
+  - OpenRouter 模型列表优先由浏览器直连 OpenRouter 拉取并在本地通过 `app/_lib/openrouter-models.ts` 标准化与排序，失败时自动回退到带 CDN 缓存的 `/api/openrouter-models`，免费模型优先展示
   - OpenRouter / OpenAI / Anthropic 使用 @lobehub/icons 品牌图标
-- **服务端接口**：
-  - `/api/ai-format`：使用 Vercel AI SDK 调用模型并流式返回 Markdown
-  - `/api/openrouter-models`：代理 OpenRouter 模型列表，标准化模型名称、价格、上下文长度与免费状态
+- **服务端兜底接口**：
+  - `/api/ai-format`：无重型 SDK 依赖的原生 `fetch` 流式转发兜底接口（用于不支持浏览器 CORS 的第三方中转站），配置 `maxDuration = 60`、同源校验与私网 SSRF 防护
+  - `/api/openrouter-models`：带 `Vercel-CDN-Cache-Control` 边缘缓存的 OpenRouter 模型列表兜底接口
 - **安全边界**：
   - API Key 仅保存在当前浏览器本地
-  - 排版时会临时发送到服务端调用模型服务
+  - 正常直连场景下 API Key 与原文不经过本项目服务端；仅在 CORS 回退时临时经服务端转发
   - 项目不持久化保存用户 API Key
 - **内容约束**：
   - 系统提示词要求 AI 不改写原文、不删除内容、不增补事实
@@ -175,7 +175,7 @@ npm run lint
 - AI 配置 localStorage key 统一维护在 `aiStorageKeys`
 - OpenRouter 默认地址、API Key 页面、模型页面与模型 API 地址统一维护在 `openRouterConfig`
 - 不要在代码中硬编码任何用户 API Key 或服务端私钥
-- `/api/ai-format` 必须继续返回流式文本响应，前端依赖 `ReadableStream` 逐步更新编辑区
+- `/api/ai-format` 必须继续返回流式响应（透传上游 SSE/JSON 流），前端依赖 `ReadableStream` 解析并逐步更新编辑区
 - 修改 AI prompt 时必须保持“不改写原文、不删除内容、只调整 Markdown 排版结构”的核心约束
 - 新增 provider 时需要同时更新类型定义、配置弹窗、设置持久化、服务端模型创建逻辑和文档说明
 
@@ -250,17 +250,18 @@ npm run lint
 ### 修改 AI 一键排版
 
 1. 前端配置状态优先修改 `use-ai-settings.ts`
-2. 前端请求与流式读取逻辑优先修改 `use-ai-format.ts`
-3. AI 配置弹窗 UI 修改 `ai-config-modal.tsx`
-4. 模型调用逻辑修改 `app/api/ai-format/route.ts`
-5. OpenRouter 模型列表逻辑修改 `app/api/openrouter-models/route.ts`
-6. 修改 provider、存储 key、模型结构时同步更新 `app/_types/formatter.ts` 和 `app/_lib/formatter-constants.ts`
+2. 前端请求、连接超时与失败回退逻辑优先修改 `use-ai-format.ts`
+3. 共享流式客户端、模型能力表与 SSE 解析修改 `app/_lib/ai-format-client.ts`
+4. OpenRouter 模型列表标准化与排序修改 `app/_lib/openrouter-models.ts`
+5. AI 配置弹窗 UI 修改 `ai-config-modal.tsx`
+6. 服务端兜底与安全边界修改 `app/api/ai-format/route.ts`、`app/api/openrouter-models/route.ts`、`app/_lib/server-security.ts`
+7. 修改 provider、存储 key、模型结构时同步更新 `app/_types/formatter.ts` 和 `app/_lib/formatter-constants.ts`
 
 ### 当前项目状态记录
 
 - 已完成 AI 一键排版能力，支持 OpenRouter、OpenAI、Anthropic 三类接口
 - 已完成 OpenRouter 模型列表拉取、搜索、免费模型优先展示和官方 OpenRouter 图标展示
-- 已完成 Vercel AI SDK 流式 Markdown 返回，前端边接收边更新编辑区
+- 已完成原生 `fetch` + `ReadableStream` 流式 Markdown 返回，支持浏览器直连优先与服务端轻量兜底，前端边接收边更新编辑区
 - 已完成页面组件拆分：编辑区、预览区、设置面板、弹窗、toast、hooks 均已模块化
 - 已完成 Neo 风格界面升级，使用 CSS 变量兼容亮色和暗色主题
 - 已完成模板扩展到 72 套，当前分类为新粗野、极简、商务、文艺、科技、节庆 6 类
@@ -268,6 +269,7 @@ npm run lint
 - 已完成站点配置常量化，metadata、JSON-LD、manifest、robots、sitemap 共用 `lib/site-config.ts` 的品牌与 URL 信息
 - 已迁移到 Biome 进行代码检查与格式化
 - 已拆分低副作用微信 IP 白名单诊断接口 (`POST /api/wechat/ip-diagnostic`)，探测不再创建草稿或上传图片
+- 已完成 Vercel Fluid Active CPU 优化：博客动态页启用 `dynamicParams = false`、OpenRouter 模型与 AI 排版改为浏览器直连优先 + 原生 `fetch` / CDN 缓存兜底、微信接口 `sharp` 改为按需单线程加载并补齐同源校验、`maxDuration` 与 SSRF 防护
 
 ### 商业化规划记录
 

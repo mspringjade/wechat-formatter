@@ -1,4 +1,4 @@
-import axios from "axios";
+import { decodeSafeBase64Image, fetchSafeRemoteBuffer } from "../../server-security";
 import {
   addWeChatDraft,
   getWeChatAccessToken,
@@ -6,6 +6,8 @@ import {
   uploadCoverToWeChat,
   WeChatApiError,
 } from "../../../api/wechat/utils";
+
+const MAX_COVER_IMAGE_BYTES = 10 * 1024 * 1024;
 import type {
   CreateDraftInput,
   CreateDraftResult,
@@ -24,14 +26,15 @@ const capabilities: PlatformCapabilities = {
 async function fetchImageBuffer(url: string): Promise<Buffer | null> {
   try {
     if (url.startsWith("data:image")) {
-      return Buffer.from(url.split(",")[1], "base64");
+      return decodeSafeBase64Image(url, MAX_COVER_IMAGE_BYTES);
     }
     if (url.startsWith("http")) {
-      const res = await axios.get(url, {
-        responseType: "arraybuffer",
-        timeout: 5000,
+      return await fetchSafeRemoteBuffer(url, {
+        timeoutMs: 5000,
+        maxBytes: MAX_COVER_IMAGE_BYTES,
+        maxRedirects: 3,
+        allowHttp: true,
       });
-      return Buffer.from(res.data);
     }
     return null;
   } catch (e) {

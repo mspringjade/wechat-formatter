@@ -1,11 +1,17 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getWeChatAdapter } from "../../../_lib/publishing/adapters";
 import type { CanonicalArticle, WeChatCredentials } from "../../../_lib/publishing/types";
+import { isSameOriginRequest } from "../../../_lib/server-security";
 import type { WeChatSyncRequest } from "../../../_types/wechat";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ success: false, error: "拒绝跨站请求" }, { status: 403 });
+  }
+
   try {
     const body = (await req.json()) as WeChatSyncRequest;
     const { html, title, config, coverImage, markdown } = body;
@@ -36,7 +42,12 @@ export async function POST(req: NextRequest) {
     const result = await adapter.createDraft({ article, credentials });
 
     if (!result.success) {
-      const status = result.error === "微信授权失败" ? 401 : 500;
+      const status =
+        result.error === "微信授权失败"
+          ? 401
+          : result.error === "内容处理失败" && result.details?.includes("上限")
+            ? 400
+            : 500;
       return NextResponse.json(
         {
           success: false,

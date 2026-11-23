@@ -34,6 +34,24 @@ export function useAiSettings(showToast: ShowToast) {
       return;
     }
 
+    try {
+      const parsed = new URL(trimmedBaseUrl);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error("invalid protocol");
+      }
+      if (
+        typeof window !== "undefined" &&
+        window.location.protocol === "https:" &&
+        parsed.protocol !== "https:"
+      ) {
+        showToast("线上环境请使用 https:// 开头的 API 地址", "error");
+        return;
+      }
+    } catch {
+      showToast("API 地址格式无效，请填写完整 URL（例如 https://api.openai.com/v1）", "error");
+      return;
+    }
+
     localStorage.setItem(aiStorageKeys.provider, aiProviderType);
     localStorage.setItem(aiStorageKeys.baseUrl, trimmedBaseUrl);
     localStorage.setItem(aiStorageKeys.apiKey, trimmedApiKey);
